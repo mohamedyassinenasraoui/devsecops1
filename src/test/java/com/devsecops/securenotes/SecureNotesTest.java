@@ -1,11 +1,12 @@
 package com.devsecops.securenotes;
 
 import java.util.UUID;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -17,7 +18,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
-@org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability
+@AutoConfigureMetrics
 @AutoConfigureMockMvc
 class SecureNotesTest {
     private static final String PASSWORD = UUID.randomUUID().toString();
@@ -57,20 +58,20 @@ class SecureNotesTest {
         var session = (MockHttpSession) grant.getRequest().getSession(false);
         assertNotNull(session);
         var token = mapper.readTree(grant.getResponse().getContentAsString());
-        var header = token.get("headerName").asText();
-        var value = token.get("token").asText();
+        var header = token.get("headerName").stringValue();
+        var value = token.get("token").stringValue();
         var created = mvc.perform(post(NOTES).with(auth).session(session).header(header, value)
                         .contentType(JSON).content(DRAFT)).andExpect(status().isCreated()).andReturn();
         var note = mapper.readTree(created.getResponse().getContentAsString());
-        var uri = NOTES + "/" + note.get("id").asText();
+        var uri = NOTES + "/" + note.get("id").stringValue();
         org.junit.jupiter.api.Assertions.assertEquals(uri, created.getResponse().getHeader("Location"));
         mvc.perform(get(uri).with(auth)).andExpect(status().isOk()).andExpect(jsonPath("$.content").value("Synthetic note"));
         mvc.perform(get(NOTES).with(auth)).andExpect(jsonPath("$[*].id",
-                org.hamcrest.Matchers.hasItem(note.get("id").asText())));
+                org.hamcrest.Matchers.hasItem(note.get("id").stringValue())));
         mvc.perform(put(uri).with(auth).session(session).header(header, value).contentType(JSON)
                         .content("{\"title\":\"Reviewed\",\"content\":\"Edited\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Reviewed"))
-                .andExpect(jsonPath("$.createdAt").value(note.get("createdAt").asText()));
+                .andExpect(jsonPath("$.createdAt").value(note.get("createdAt").stringValue()));
         mvc.perform(delete(uri).with(auth).session(session).header(header, value)).andExpect(status().isNoContent());
         mvc.perform(get(uri).with(auth)).andExpect(status().isNotFound());
     }
