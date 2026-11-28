@@ -399,8 +399,8 @@ jobs:
           docker rm -f securenotes-test || true
           docker network rm zap-network || true
 
-  # ==========================================
-  # JOB 6 - FINAL SECURITY GATE
+   # ==========================================
+  # JOB 7 - FINAL SECURITY GATE
   # ==========================================
 
   security-gate:
@@ -414,8 +414,10 @@ jobs:
       - sonarcloud
       - dependency-scan
       - container-security
+      - dast-scan
 
     steps:
+
       - name: Generate Security Summary
         env:
           GITLEAKS_RESULT: ${{ needs.secret-scan.result }}
@@ -423,16 +425,21 @@ jobs:
           SONAR_RESULT: ${{ needs.sonarcloud.result }}
           SCA_RESULT: ${{ needs.dependency-scan.result }}
           CONTAINER_RESULT: ${{ needs.container-security.result }}
+          DAST_RESULT: ${{ needs.dast-scan.result }}
+
         run: |
-          echo "## SecureNotes Security Summary" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Security Stage | Result |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Gitleaks | $GITLEAKS_RESULT |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Maven and JaCoCo | $MAVEN_RESULT |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| SonarCloud SAST | $SONAR_RESULT |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Trivy SCA | $SCA_RESULT |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Docker and Trivy | $CONTAINER_RESULT |" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## SecureNotes Security Summary"
+            echo ""
+            echo "| Security Stage | Result |"
+            echo "|---|---|"
+            echo "| Gitleaks | $GITLEAKS_RESULT |"
+            echo "| Maven and JaCoCo | $MAVEN_RESULT |"
+            echo "| SonarCloud SAST | $SONAR_RESULT |"
+            echo "| Trivy SCA | $SCA_RESULT |"
+            echo "| Docker and Trivy | $CONTAINER_RESULT |"
+            echo "| OWASP ZAP DAST | $DAST_RESULT |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Enforce Security Gate
         env:
@@ -441,12 +448,16 @@ jobs:
           SONAR_RESULT: ${{ needs.sonarcloud.result }}
           SCA_RESULT: ${{ needs.dependency-scan.result }}
           CONTAINER_RESULT: ${{ needs.container-security.result }}
+          DAST_RESULT: ${{ needs.dast-scan.result }}
+
         run: |
           if [[ "$GITLEAKS_RESULT" != "success" || \
                 "$MAVEN_RESULT" != "success" || \
                 "$SONAR_RESULT" != "success" || \
                 "$SCA_RESULT" != "success" || \
-                "$CONTAINER_RESULT" != "success" ]]; then
+                "$CONTAINER_RESULT" != "success" || \
+                "$DAST_RESULT" != "success" ]]; then
+
             echo "SECURITY GATE FAILED"
             echo "## Security Gate: FAILED" >> "$GITHUB_STEP_SUMMARY"
             exit 1
