@@ -101,7 +101,7 @@ jobs:
           path: target/
           retention-days: 1
 
-    # ==========================================
+  # ==========================================
   # JOB 3 - SONARCLOUD SAST
   # ==========================================
 
@@ -113,7 +113,6 @@ jobs:
     timeout-minutes: 25
 
     steps:
-
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
@@ -136,31 +135,20 @@ jobs:
         run: |
           test -s target/site/jacoco/jacoco.xml
           test -d target/classes
-
-      - name: Prepare Java Dependencies
-        run: |
-          mvn -B dependency:copy-dependencies \
-            -DoutputDirectory=target/dependency
+          ls -lh target/site/jacoco/jacoco.xml
 
       - name: SonarCloud Analysis
-        uses: SonarSource/sonarqube-scan-action@v8.3.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: https://sonarcloud.io
-        with:
-          args: >
-            -Dsonar.organization=${{ secrets.SONAR_ORGANIZATION }}
-            -Dsonar.projectKey=${{ secrets.SONAR_PROJECT_KEY }}
-            -Dsonar.sources=src/main
-            -Dsonar.tests=src/test
-            -Dsonar.java.source=21
-            -Dsonar.java.binaries=target/classes
-            -Dsonar.java.test.binaries=target/test-classes
-            -Dsonar.java.libraries=target/dependency/*.jar
-            -Dsonar.java.test.libraries=target/dependency/*.jar
-            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
-            -Dsonar.junit.reportPaths=target/surefire-reports
-            -Dsonar.qualitygate.wait=true
+          SONAR_ORGANIZATION: ${{ secrets.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ secrets.SONAR_PROJECT_KEY }}
+        run: |
+          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar \
+            -Dsonar.host.url=https://sonarcloud.io \
+            -Dsonar.organization="$SONAR_ORGANIZATION" \
+            -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
+            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
+            -Dsonar.qualitygate.wait=true \
             -Dsonar.qualitygate.timeout=300
 
   # ==========================================
@@ -272,7 +260,7 @@ jobs:
           name: securenotes-docker-image
           path: securenotes-image.tar
           retention-days: 1
-  # ==========================================
+   # ==========================================
   # JOB 6 - OWASP ZAP DAST
   # ==========================================
 
@@ -302,22 +290,42 @@ jobs:
       # Start application
       - name: Start SecureNotes Container
         run: |
-          PASSWORD=$(openssl rand -hex 24)
+          umask 077
+          tls_dir=$(mktemp -d "$RUNNER_TEMP/securenotes-tls.XXXXXXXX")
+          echo "DAST_TLS_DIR=$tls_dir" >> "$GITHUB_ENV"
+          export SERVER_SSL_KEY_STORE_PASSWORD=$(openssl rand -hex 32)
+          export NOTES_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$SERVER_SSL_KEY_STORE_PASSWORD"
+          echo "::add-mask::$NOTES_PASSWORD"
+          keytool -genkeypair -alias notes -keyalg RSA -keysize 3072 -validity 2 \
+            -dname "CN=securenotes-test" -ext SAN=dns:localhost,dns:securenotes-test \
+            -storetype PKCS12 -keystore "$tls_dir/notes.p12" -storepass:env SERVER_SSL_KEY_STORE_PASSWORD \
+            -keypass:env SERVER_SSL_KEY_STORE_PASSWORD
+          keytool -exportcert -rfc -alias notes -keystore "$tls_dir/notes.p12" \
+            -storepass:env SERVER_SSL_KEY_STORE_PASSWORD -file "$tls_dir/notes.pem"
+          notes_gid=$(docker run --rm --entrypoint id securenotes:${{ github.sha }} -g)
+          sudo chgrp "$notes_gid" "$tls_dir/notes.p12"
+          chmod 440 "$tls_dir/notes.p12"
+          chmod 444 "$tls_dir/notes.pem"
 
           docker run -d \
             --name securenotes-test \
             --network zap-network \
             -p 127.0.0.1:8080:8080 \
             -e NOTES_USER=zaptest \
-            -e NOTES_PASSWORD="$PASSWORD" \
+            -e NOTES_PASSWORD -e SERVER_SSL_KEY_STORE_PASSWORD \
+            -e SERVER_SSL_ENABLED=true -e SERVER_SSL_KEY_STORE_TYPE=PKCS12 \
+            -e SERVER_SSL_KEY_STORE=file:/app/notes.p12 -e NOTES_TLS_CA_FILE=/app/notes.pem \
+            --mount "type=bind,src=$tls_dir/notes.p12,dst=/app/notes.p12,readonly" \
+            --mount "type=bind,src=$tls_dir/notes.pem,dst=/app/notes.pem,readonly" \
             securenotes:${{ github.sha }}
 
       # Wait until application is ready
       - name: Verify Application Health
         run: |
           for i in {1..60}; do
-            if curl -fsS \
-              http://localhost:8080/actuator/health \
+            if curl -fsS --cacert "$DAST_TLS_DIR/notes.pem" \
+              https://localhost:8080/actuator/health \
               | jq -e '.status == "UP"'; then
               echo "Application is UP"
               exit 0
@@ -331,11 +339,14 @@ jobs:
       # Verify authentication
       - name: Verify API Authentication
         run: |
-          STATUS=$(curl -s -o /dev/null \
+          STATUS=$(curl -sS --cacert "$DAST_TLS_DIR/notes.pem" -o /dev/null \
             -w "%{http_code}" \
-            http://localhost:8080/api/notes)
+            https://localhost:8080/api/notes)
 
           test "$STATUS" = "401"
+          docker exec securenotes-test sh -ec '
+            curl -fsS --cacert "$NOTES_TLS_CA_FILE" --user "$NOTES_USER:$NOTES_PASSWORD" \
+              https://localhost:8080/api/notes' | jq -e 'type == "array"'
 
       # Prepare ZAP reports directory
       - name: Prepare ZAP Reports
@@ -348,12 +359,12 @@ jobs:
         run: |
           set +e
 
-          docker run --rm \
+          docker run --rm --name securenotes-zap \
             --network zap-network \
             -v "$PWD/zap-reports:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable \
             zap-baseline.py \
-            -t http://securenotes-test:8080 \
+            -t https://securenotes-test:8080 \
             -r zap-report.html \
             -J zap-report.json
 
@@ -363,6 +374,7 @@ jobs:
 
           test -s zap-reports/zap-report.json
           test -s zap-reports/zap-report.html
+          jq -e 'any(.site[]; .["@name"] == "https://securenotes-test:8080")' zap-reports/zap-report.json
 
           if [[ "$ZAP_EXIT" != "0" && "$ZAP_EXIT" != "2" ]]; then
             echo "ZAP scan failed: $ZAP_EXIT"
@@ -396,11 +408,15 @@ jobs:
       - name: Cleanup Test Environment
         if: always()
         run: |
-          docker rm -f securenotes-test || true
+          docker rm -f securenotes-zap securenotes-test || true
           docker network rm zap-network || true
+          if [[ -n "${DAST_TLS_DIR:-}" ]]; then
+            rm -f -- "$DAST_TLS_DIR/notes.p12" "$DAST_TLS_DIR/notes.pem"
+            rmdir -- "$DAST_TLS_DIR"
+          fi
 
-   # ==========================================
-  # JOB 7 - FINAL SECURITY GATE
+  # ==========================================
+  # JOB 6 - FINAL SECURITY GATE
   # ==========================================
 
   security-gate:
@@ -417,7 +433,6 @@ jobs:
       - dast-scan
 
     steps:
-
       - name: Generate Security Summary
         env:
           GITLEAKS_RESULT: ${{ needs.secret-scan.result }}
@@ -426,20 +441,17 @@ jobs:
           SCA_RESULT: ${{ needs.dependency-scan.result }}
           CONTAINER_RESULT: ${{ needs.container-security.result }}
           DAST_RESULT: ${{ needs.dast-scan.result }}
-
         run: |
-          {
-            echo "## SecureNotes Security Summary"
-            echo ""
-            echo "| Security Stage | Result |"
-            echo "|---|---|"
-            echo "| Gitleaks | $GITLEAKS_RESULT |"
-            echo "| Maven and JaCoCo | $MAVEN_RESULT |"
-            echo "| SonarCloud SAST | $SONAR_RESULT |"
-            echo "| Trivy SCA | $SCA_RESULT |"
-            echo "| Docker and Trivy | $CONTAINER_RESULT |"
-            echo "| OWASP ZAP DAST | $DAST_RESULT |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "## SecureNotes Security Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Security Stage | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Gitleaks | $GITLEAKS_RESULT |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Maven and JaCoCo | $MAVEN_RESULT |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| SonarCloud SAST | $SONAR_RESULT |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Trivy SCA | $SCA_RESULT |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Docker and Trivy | $CONTAINER_RESULT |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| OWASP ZAP DAST | $DAST_RESULT |" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Enforce Security Gate
         env:
@@ -449,7 +461,6 @@ jobs:
           SCA_RESULT: ${{ needs.dependency-scan.result }}
           CONTAINER_RESULT: ${{ needs.container-security.result }}
           DAST_RESULT: ${{ needs.dast-scan.result }}
-
         run: |
           if [[ "$GITLEAKS_RESULT" != "success" || \
                 "$MAVEN_RESULT" != "success" || \
@@ -457,7 +468,6 @@ jobs:
                 "$SCA_RESULT" != "success" || \
                 "$CONTAINER_RESULT" != "success" || \
                 "$DAST_RESULT" != "success" ]]; then
-
             echo "SECURITY GATE FAILED"
             echo "## Security Gate: FAILED" >> "$GITHUB_STEP_SUMMARY"
             exit 1
