@@ -86,3 +86,9 @@ Use feature branches for development and a separate branch such as `security/csr
 ## Dependency baseline
 
 Spring Boot 3.5.16 supplies the JUnit 5 dependency set. Spring identifies this as its last open-source 3.5.x release. Review the supported Spring Boot baseline before publishing an externally accessible service. [Spring release notice](https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/)
+
+### TLS and monitoring
+
+Plain HTTP is for the isolated loopback demo. Real deployments require a trusted TLS certificate matching the service hostname. Spring Boot accepts `SERVER_SSL_ENABLED=true`, `SERVER_SSL_KEY_STORE=file:/path/to/notes.p12`, `SERVER_SSL_KEY_STORE_TYPE=PKCS12`, and `SERVER_SSL_KEY_STORE_PASSWORD` from the deployment environment. Mount the keystore read-only and provide its password through the deployment secret store.
+
+The Docker HTTPS health check connects to localhost. Include localhost in the certificate SANs or override the health check to use the certified service hostname. Set `NOTES_TLS_CA_FILE` to a mounted PEM trust anchor for a private CA. The DAST job generates a short-lived certificate for localhost and securenotes-test. For Prometheus, scrape `/actuator/prometheus` with HTTPS, Basic credentials and the issuing CA in `tls_config.ca_file`. Grafana can query Prometheus as its data source.
