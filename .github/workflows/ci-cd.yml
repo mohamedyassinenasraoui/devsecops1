@@ -272,6 +272,132 @@ jobs:
           name: securenotes-docker-image
           path: securenotes-image.tar
           retention-days: 1
+  # ==========================================
+  # JOB 6 - OWASP ZAP DAST
+  # ==========================================
+
+  dast-scan:
+    name: OWASP ZAP DAST
+    needs: container-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+
+      # Download the already scanned Docker image
+      - name: Download Validated Docker Image
+        uses: actions/download-artifact@v5
+        with:
+          name: securenotes-docker-image
+
+      # Load Docker image
+      - name: Load Docker Image
+        run: |
+          docker load -i securenotes-image.tar
+
+      # Create isolated network
+      - name: Create Security Testing Network
+        run: docker network create zap-network
+
+      # Start application
+      - name: Start SecureNotes Container
+        run: |
+          PASSWORD=$(openssl rand -hex 24)
+
+          docker run -d \
+            --name securenotes-test \
+            --network zap-network \
+            -p 127.0.0.1:8080:8080 \
+            -e NOTES_USER=zaptest \
+            -e NOTES_PASSWORD="$PASSWORD" \
+            securenotes:${{ github.sha }}
+
+      # Wait until application is ready
+      - name: Verify Application Health
+        run: |
+          for i in {1..60}; do
+            if curl -fsS \
+              http://localhost:8080/actuator/health \
+              | jq -e '.status == "UP"'; then
+              echo "Application is UP"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker logs securenotes-test
+          exit 1
+
+      # Verify authentication
+      - name: Verify API Authentication
+        run: |
+          STATUS=$(curl -s -o /dev/null \
+            -w "%{http_code}" \
+            http://localhost:8080/api/notes)
+
+          test "$STATUS" = "401"
+
+      # Prepare ZAP reports directory
+      - name: Prepare ZAP Reports
+        run: |
+          mkdir -p zap-reports
+          chmod 777 zap-reports
+
+      # OWASP ZAP baseline scan
+      - name: Run OWASP ZAP Baseline Scan
+        run: |
+          set +e
+
+          docker run --rm \
+            --network zap-network \
+            -v "$PWD/zap-reports:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+            -t http://securenotes-test:8080 \
+            -r zap-report.html \
+            -J zap-report.json
+
+          ZAP_EXIT=$?
+
+          set -e
+
+          test -s zap-reports/zap-report.json
+          test -s zap-reports/zap-report.html
+
+          if [[ "$ZAP_EXIT" != "0" && "$ZAP_EXIT" != "2" ]]; then
+            echo "ZAP scan failed: $ZAP_EXIT"
+            exit 1
+          fi
+
+          BLOCKING=$(jq \
+            '[.site[].alerts[]? |
+            select((.riskcode | tonumber) >= 2)] |
+            length' zap-reports/zap-report.json)
+
+          echo "Medium and High alerts: $BLOCKING"
+
+          if [[ "$BLOCKING" -gt 0 ]]; then
+            echo "DAST SECURITY GATE FAILED"
+            exit 1
+          fi
+
+          echo "DAST SECURITY GATE PASSED"
+
+      # Preserve reports even on failure
+      - name: Upload OWASP ZAP Reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: owasp-zap-reports
+          path: zap-reports/
+          retention-days: 14
+
+      # Clean temporary infrastructure
+      - name: Cleanup Test Environment
+        if: always()
+        run: |
+          docker rm -f securenotes-test || true
+          docker network rm zap-network || true
 
   # ==========================================
   # JOB 6 - FINAL SECURITY GATE
