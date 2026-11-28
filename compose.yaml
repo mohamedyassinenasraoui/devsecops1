@@ -1,0 +1,17 @@
+services:
+  notes:
+    build: .
+    image: securenotes
+    environment:
+      NOTES_USER: ${NOTES_USER:?Set NOTES_USER}
+      NOTES_PASSWORD: ${NOTES_PASSWORD:?Set NOTES_PASSWORD}
+    ports:
+      - "127.0.0.1:8080:8080"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=48m,mode=1777
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128

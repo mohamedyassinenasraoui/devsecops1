@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SecureNotes</title><link rel="stylesheet" href="/style.css"><script defer src="/status.js"></script></head>
+<body><main><h1>SecureNotes</h1><p>A private, in-memory notebook for the DevSecOps demonstration.</p>
+<p>Application health <strong id="health" role="status">Checking…</strong></p>
+<h2>Endpoints</h2><table><thead><tr><th>Method</th><th>Path</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>GET</td><td><code>/</code></td><td>Homepage</td></tr>
+<tr><td>GET</td><td><code>/api/notes</code></td><td>List notes</td></tr>
+<tr><td>GET</td><td><code>/api/notes/{id}</code></td><td>Read a note</td></tr>
+<tr><td>POST</td><td><code>/api/notes</code></td><td>Create a note</td></tr>
+<tr><td>PUT</td><td><code>/api/notes/{id}</code></td><td>Update a note</td></tr>
+<tr><td>DELETE</td><td><code>/api/notes/{id}</code></td><td>Delete a note</td></tr>
+<tr><td>GET</td><td><code>/api/csrf</code></td><td>Get a session token for writes</td></tr>
+<tr><td>GET</td><td><code>/actuator/health</code></td><td>Check availability</td></tr>
+<tr><td>GET</td><td><code>/actuator/prometheus</code></td><td>Read metrics</td></tr>
+</tbody></table></main></body></html>
