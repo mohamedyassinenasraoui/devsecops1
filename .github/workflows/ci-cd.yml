@@ -101,7 +101,7 @@ jobs:
           path: target/
           retention-days: 1
 
-  # ==========================================
+    # ==========================================
   # JOB 3 - SONARCLOUD SAST
   # ==========================================
 
@@ -113,6 +113,7 @@ jobs:
     timeout-minutes: 25
 
     steps:
+
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
@@ -135,20 +136,31 @@ jobs:
         run: |
           test -s target/site/jacoco/jacoco.xml
           test -d target/classes
-          ls -lh target/site/jacoco/jacoco.xml
+
+      - name: Prepare Java Dependencies
+        run: |
+          mvn -B dependency:copy-dependencies \
+            -DoutputDirectory=target/dependency
 
       - name: SonarCloud Analysis
+        uses: SonarSource/sonarqube-scan-action@v8.3.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_ORGANIZATION: ${{ secrets.SONAR_ORGANIZATION }}
-          SONAR_PROJECT_KEY: ${{ secrets.SONAR_PROJECT_KEY }}
-        run: |
-          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar \
-            -Dsonar.host.url=https://sonarcloud.io \
-            -Dsonar.organization="$SONAR_ORGANIZATION" \
-            -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
-            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
-            -Dsonar.qualitygate.wait=true \
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >
+            -Dsonar.organization=${{ secrets.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ secrets.SONAR_PROJECT_KEY }}
+            -Dsonar.sources=src/main
+            -Dsonar.tests=src/test
+            -Dsonar.java.source=21
+            -Dsonar.java.binaries=target/classes
+            -Dsonar.java.test.binaries=target/test-classes
+            -Dsonar.java.libraries=target/dependency/*.jar
+            -Dsonar.java.test.libraries=target/dependency/*.jar
+            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+            -Dsonar.junit.reportPaths=target/surefire-reports
+            -Dsonar.qualitygate.wait=true
             -Dsonar.qualitygate.timeout=300
 
   # ==========================================
