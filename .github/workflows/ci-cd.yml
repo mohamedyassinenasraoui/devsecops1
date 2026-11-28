@@ -14,7 +14,7 @@ jobs:
   build-and-test:
     name: Build Test and Security
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     steps:
 
@@ -73,6 +73,59 @@ jobs:
             -Dsonar.qualitygate.wait=true \
             -Dsonar.qualitygate.timeout=300
 
+      # Prepare security reports directory
+      - name: Prepare Security Reports
+        run: mkdir -p reports
+
+      # Trivy dependency scanning (SCA)
+      - name: Trivy Dependency Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln'
+          format: 'json'
+          output: 'reports/trivy-dependencies.json'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: false
+
+      # Build Docker image
+      - name: Build Docker Image
+        run: |
+          docker build -t securenotes:${{ github.sha }} .
+
+      # Trivy Docker image security
+      - name: Trivy Container Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: 'securenotes:${{ github.sha }}'
+          scanners: 'vuln'
+          format: 'json'
+          output: 'reports/trivy-image.json'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: false
+
+      # Generate Software Bill of Materials
+      - name: Generate SBOM
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: 'securenotes:${{ github.sha }}'
+          format: 'cyclonedx'
+          output: 'reports/sbom.json'
+          exit-code: '0'
+
+      # Upload security reports even if scanning fails
+      - name: Upload Security Reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: trivy-security-reports
+          path: reports/
+          retention-days: 14
       # 8. JUnit reports
       - name: Upload JUnit Reports
         if: always()
