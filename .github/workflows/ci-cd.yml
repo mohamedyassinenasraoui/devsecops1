@@ -16,7 +16,7 @@ jobs:
   build-and-test:
     name: Build Test and Security
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
 
