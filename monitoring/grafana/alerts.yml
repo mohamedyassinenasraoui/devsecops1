@@ -1,0 +1,53 @@
+groups:
+  - name: securenotes-alerts
+
+    rules:
+
+      - alert: SecureNotesDown
+        expr: up{job="securenotes"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SecureNotes is unavailable"
+          description: "SecureNotes has been unreachable for one minute."
+
+      - alert: HighCPUUsage
+        expr: process_cpu_usage{job="securenotes"} > 0.80
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU utilization"
+          description: "Application CPU utilization exceeds 80%."
+
+      - alert: HighJVMMemory
+        expr: |
+          sum(jvm_memory_used_bytes{job="securenotes",area="heap"})
+          /
+          sum(jvm_memory_max_bytes{job="securenotes",area="heap"} > 0)
+          > 0.85
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High JVM heap usage"
+          description: "JVM heap usage exceeds 85%."
+
+      - alert: HighHTTPErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{
+            job="securenotes",status=~"5.."
+          }[5m]))
+          /
+          clamp_min(
+            sum(rate(http_server_requests_seconds_count{
+              job="securenotes"
+            }[5m])), 0.001
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High HTTP error rate"
+          description: "Server error rate exceeds 5%."
