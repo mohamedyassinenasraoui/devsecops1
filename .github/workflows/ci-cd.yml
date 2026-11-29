@@ -175,7 +175,7 @@ jobs:
         run: mkdir -p reports
 
       - name: Trivy Dependency Scan
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -221,7 +221,7 @@ jobs:
           docker images securenotes
 
       - name: Generate SBOM
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'image'
           image-ref: 'securenotes:${{ github.sha }}'
@@ -230,7 +230,7 @@ jobs:
           exit-code: '0'
 
       - name: Trivy Container Scan
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'image'
           image-ref: 'securenotes:${{ github.sha }}'
@@ -352,7 +352,17 @@ jobs:
       - name: Prepare ZAP Reports
         run: |
           mkdir -p zap-reports
-          chmod 777 zap-reports
+
+          ZAP_UID=$(docker run --rm \
+            --entrypoint id \
+            ghcr.io/zaproxy/zaproxy:stable -u)
+
+          ZAP_GID=$(docker run --rm \
+            --entrypoint id \
+            ghcr.io/zaproxy/zaproxy:stable -g)
+
+          sudo chown "$ZAP_UID:$ZAP_GID" zap-reports
+          chmod 755 zap-reports || sudo chmod 755 zap-reports
 
       # OWASP ZAP baseline scan
       - name: Run OWASP ZAP Baseline Scan
