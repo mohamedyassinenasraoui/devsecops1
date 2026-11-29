@@ -485,3 +485,97 @@ jobs:
 
           echo "ALL SECURITY CHECKS PASSED"
           echo "## Security Gate: PASSED" >> "$GITHUB_STEP_SUMMARY"
+
+            # ==========================================
+  # JOB 8 - DOCKER HUB PUBLICATION
+  # ==========================================
+
+  publish-image:
+    name: Publish Docker Image
+    needs: security-gate
+
+    if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    concurrency:
+      group: dockerhub-publication
+      cancel-in-progress: false
+
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      IMAGE_NAME: securenotes
+
+    steps:
+
+      # Download the validated image
+      - name: Download Validated Docker Image
+        uses: actions/download-artifact@v5
+        with:
+          name: securenotes-docker-image
+
+      # Load the exact scanned image
+      - name: Load Docker Image
+        run: |
+          docker load -i securenotes-image.tar
+          docker image inspect securenotes:${{ github.sha }}
+
+      # Docker Hub authentication
+      - name: Login to Docker Hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login \
+            --username "$DOCKERHUB_USERNAME" \
+            --password-stdin
+
+      # Tag the validated image
+      - name: Tag Docker Image
+        run: |
+          docker tag securenotes:${{ github.sha }} \
+            "$DOCKERHUB_USERNAME/$IMAGE_NAME:${{ github.sha }}"
+
+          docker tag securenotes:${{ github.sha }} \
+            "$DOCKERHUB_USERNAME/$IMAGE_NAME:latest"
+
+      # Publish Docker image
+      - name: Push Docker Image
+        run: |
+          docker push "$DOCKERHUB_USERNAME/$IMAGE_NAME:${{ github.sha }}"
+          docker push "$DOCKERHUB_USERNAME/$IMAGE_NAME:latest"
+
+      # Record published image digest
+      - name: Record Image Digest
+        run: |
+          mkdir -p release-reports
+
+          docker image inspect \
+            "$DOCKERHUB_USERNAME/$IMAGE_NAME:${{ github.sha }}" \
+            --format '{{json .RepoDigests}}' \
+            > release-reports/image-digest.json
+
+      # Upload publication evidence
+      - name: Upload Release Report
+        uses: actions/upload-artifact@v5
+        with:
+          name: docker-release-report
+          path: release-reports/
+          retention-days: 14
+
+      # Generate release summary
+      - name: Generate Release Summary
+        run: |
+          {
+            echo "## SecureNotes Docker Release"
+            echo ""
+            echo "- Security Gate: PASSED"
+            echo "- Docker image: $DOCKERHUB_USERNAME/$IMAGE_NAME"
+            echo "- Commit: ${{ github.sha }}"
+            echo "- Publication: SUCCESS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Remove registry credentials
+      - name: Logout from Docker Hub
+        if: always()
+        run: docker logout
